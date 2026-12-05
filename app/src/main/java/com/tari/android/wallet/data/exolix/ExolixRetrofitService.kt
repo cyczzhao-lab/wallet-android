@@ -153,6 +153,8 @@ object Exolix {
         override fun equals(other: Any?): Boolean {
             return other is Network && other.network == network
         }
+
+        override fun hashCode(): Int = network.hashCode()
     }
 
     data class NetworksResponse(

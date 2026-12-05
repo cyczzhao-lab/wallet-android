@@ -35,6 +35,7 @@ class ExolixRepository @Inject constructor(
                         .map { network -> CurrencyDto(currency, network) }
                 },
                 count = response.count,
+                rawCurrencyCount = response.data.size,
             )
         }
     }
@@ -42,9 +43,11 @@ class ExolixRepository @Inject constructor(
     suspend fun getTariCurrency(): Result<CurrencyDto> = switchToIo {
         runCatching {
             val currencyResponse = exolixRetrofitService.getCurrencies(search = TARI_CURRENCY_CODE, withNetworks = true)
-            val tariCurrency = currencyResponse.data.firstOrNull()
+            val tariCurrency = currencyResponse.data.firstOrNull { it.code.equals(TARI_CURRENCY_CODE, ignoreCase = true) }
                 ?: error("Tari currency not found in Exolix response")
-            val tariNetwork = tariCurrency.networks?.firstOrNull()
+            val tariNetwork = tariCurrency.networks
+                ?.sortedByDescending { it.isDefault }
+                ?.firstOrNull()
                 ?: error("Tari network not found in Exolix response")
 
             CurrencyDto(
@@ -84,16 +87,20 @@ class ExolixRepository @Inject constructor(
             exolixRetrofitService.getRate(coinFrom, networkFrom, coinTo, networkTo, amount, withdrawalAmount, rateType)
         }.recoverCatching { e ->
             if (e is HttpException && e.code() == 422) {
-                val errorBody = e.response()?.errorBody()?.string()
-                val errorRate = Gson().fromJson(errorBody, Exolix.Rate::class.java)
+                val errorBody = e.response()?.errorBody()?.string()?.takeIf { it.isNotBlank() } ?: throw e
+                val errorRate = runCatching { Gson().fromJson(errorBody, ErrorRatePayload::class.java) }.getOrNull()
+                    ?.takeIf {
+                        it.message != null || it.minAmount != null || it.maxAmount != null ||
+                                it.fromAmount != null || it.toAmount != null
+                    } ?: throw e
                 Exolix.Rate(
-                    fromAmount = errorRate.fromAmount,
-                    toAmount = errorRate.toAmount,
+                    fromAmount = errorRate.fromAmount ?: amount?.toBigDecimalOrNull() ?: BigDecimal.ZERO,
+                    toAmount = errorRate.toAmount ?: withdrawalAmount?.toBigDecimalOrNull() ?: BigDecimal.ZERO,
                     rate = BigDecimal.ZERO, // Not provided in error
                     message = errorRate.message,
-                    minAmount = errorRate.minAmount,
+                    minAmount = errorRate.minAmount ?: BigDecimal.ZERO,
                     withdrawMin = BigDecimal.ZERO, // Not provided in error
-                    maxAmount = errorRate.maxAmount
+                    maxAmount = errorRate.maxAmount ?: BigDecimal.ZERO,
                 )
             } else {
                 throw e
@@ -202,7 +209,21 @@ data class CurrencyDto(
                 other.currency.code == currency.code &&
                 other.network.network == network.network
     }
+
+    override fun hashCode(): Int {
+        var result = currency.code.hashCode()
+        result = 31 * result + network.network.hashCode()
+        return result
+    }
 }
+
+private data class ErrorRatePayload(
+    val fromAmount: BigDecimal? = null,
+    val toAmount: BigDecimal? = null,
+    val message: String? = null,
+    val minAmount: BigDecimal? = null,
+    val maxAmount: BigDecimal? = null,
+)
 
 @Parcelize
 data class ExchangeRequestData(
@@ -218,6 +239,7 @@ data class ExchangeRequestData(
 data class CurrenciesResult(
     val currencies: List<CurrencyDto>,
     val count: Int,
+    val rawCurrencyCount: Int = currencies.size,
 )
 
 enum class ExchangeDirection {

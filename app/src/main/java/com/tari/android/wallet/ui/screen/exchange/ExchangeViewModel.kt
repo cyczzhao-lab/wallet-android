@@ -66,7 +66,8 @@ class ExchangeViewModel : CommonViewModel() {
 
         _uiState.update {
             it.copy(
-                amountValue = amountValue.filterSingleDot().filterNumbers(),
+                amountValue = newAmount,
+                receiveAmountValue = if (newAmount.isBlank()) "" else it.receiveAmountValue,
                 lastEditedField = LastEditedField.SEND_AMOUNT,
             )
         }
@@ -79,7 +80,8 @@ class ExchangeViewModel : CommonViewModel() {
 
         _uiState.update {
             it.copy(
-                receiveAmountValue = receiveAmountValue.filterSingleDot().filterNumbers(),
+                receiveAmountValue = newAmount,
+                amountValue = if (newAmount.isBlank()) "" else it.amountValue,
                 lastEditedField = LastEditedField.RECEIVE_AMOUNT,
             )
         }
@@ -319,7 +321,9 @@ class ExchangeViewModel : CommonViewModel() {
             get() = runCatching { receiveAmountValue.toBigDecimal() }.getOrNull()
 
         val rateAmountError: Boolean
-            get() = rate != null && amount != null && (amount!! < rate.minAmount || amount!! > rate.maxAmount)
+            get() = rate != null && amount != null && (
+                    amount!! < rate.minAmount || (rate.maxAmount > BigDecimal.ZERO && amount!! > rate.maxAmount)
+                    )
 
         val availableBalanceError: Boolean
             get() = exchangeDirection == ExchangeDirection.SELL_TARI &&
@@ -343,19 +347,23 @@ class ExchangeViewModel : CommonViewModel() {
         val destinationAddressError: Boolean
             get() {
                 if (exchangeDirection != ExchangeDirection.SELL_TARI || destinationAddress.isBlank()) return false
-                val addressRegex = selectedCurrency?.network?.addressRegex ?: return false
-                return !destinationAddress.matches(Regex(addressRegex))
+                val addressRegex = selectedCurrency?.network?.addressRegex?.takeIf { it.isNotBlank() } ?: return false
+                return runCatching { !destinationAddress.matches(Regex(addressRegex)) }.getOrDefault(false)
             }
 
         val exchangeButtonEnabled: Boolean
             get() {
-                // At least one amount field must be filled
-                val hasValidAmount = (amount != null && amount!! > BigDecimal.ZERO) ||
-                        (receiveAmount != null && receiveAmount!! > BigDecimal.ZERO)
+                val activeAmount = when (lastEditedField) {
+                    LastEditedField.SEND_AMOUNT -> amount
+                    LastEditedField.RECEIVE_AMOUNT -> receiveAmount
+                }
+                val hasValidAmount = activeAmount != null && activeAmount > BigDecimal.ZERO
+                val hasValidQuote = rate != null && rate.message.isNullOrBlank() && rate.rate > BigDecimal.ZERO
 
                 val baseCondition = fromCurrency != null &&
                         toCurrency != null &&
                         hasValidAmount &&
+                        hasValidQuote &&
                         !rateAmountError &&
                         !availableBalanceError &&
                         !rateLoading

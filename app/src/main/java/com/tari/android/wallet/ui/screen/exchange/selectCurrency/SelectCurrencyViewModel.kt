@@ -6,7 +6,6 @@ import com.tari.android.wallet.data.exolix.CurrencyDto
 import com.tari.android.wallet.data.exolix.ExolixRepository
 import com.tari.android.wallet.ui.common.CommonViewModel
 import com.tari.android.wallet.util.EffectFlow
-import com.tari.android.wallet.util.extension.getOrThrow
 import com.tari.android.wallet.util.extension.launchOnIo
 import com.tari.android.wallet.util.extension.launchOnMain
 import kotlinx.coroutines.Job
@@ -25,7 +24,7 @@ class SelectCurrencyViewModel(savedState: SavedStateHandle) : CommonViewModel() 
     }
 
     private val _uiState = MutableStateFlow(
-        UiState(selectedCurrency = savedState.getOrThrow<CurrencyDto>(SelectCurrencyFragment.PRESELECTED_CURRENCY_KEY))
+        UiState(selectedCurrency = savedState.get<CurrencyDto>(SelectCurrencyFragment.PRESELECTED_CURRENCY_KEY))
     )
     val uiState = _uiState.asStateFlow()
 
@@ -49,6 +48,8 @@ class SelectCurrencyViewModel(savedState: SavedStateHandle) : CommonViewModel() 
                     searchQuery = query,
                     currentPage = 0,
                     currencies = emptyList(),
+                    loadedCurrencyCount = 0,
+                    endReached = false,
                     totalCount = null,
                 )
         }
@@ -75,11 +76,14 @@ class SelectCurrencyViewModel(savedState: SavedStateHandle) : CommonViewModel() 
             exolixRepository.getCurrencies(page = nextPage, size = 50, searchQuery = uiState.value.searchQuery)
                 .onSuccess { response ->
                     _uiState.update {
+                        val nextLoadedCount = it.loadedCurrencyCount + response.rawCurrencyCount
                         it.hideLoading()
                             .hideError()
                             .copy(
                                 currencies = it.currencies + response.currencies,
                                 currentPage = nextPage,
+                                loadedCurrencyCount = nextLoadedCount,
+                                endReached = response.rawCurrencyCount == 0 || nextLoadedCount >= response.count,
                                 totalCount = response.count,
                             )
                     }
@@ -95,6 +99,8 @@ class SelectCurrencyViewModel(savedState: SavedStateHandle) : CommonViewModel() 
         val errorMessage: String? = null,
 
         val currentPage: Int = 0,
+        val loadedCurrencyCount: Int = 0,
+        val endReached: Boolean = false,
         val loading: Boolean = false,
 
         val totalCount: Int? = null,
@@ -104,7 +110,7 @@ class SelectCurrencyViewModel(savedState: SavedStateHandle) : CommonViewModel() 
             get() = currencies.isEmpty() && !hasMorePages
 
         val hasMorePages: Boolean
-            get() = totalCount == null || currencies.size < totalCount
+            get() = !endReached && (totalCount == null || loadedCurrencyCount < totalCount)
 
         fun showLoading(): UiState = copy(loading = true)
         fun hideLoading(): UiState = copy(loading = false)

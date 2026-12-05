@@ -138,11 +138,17 @@ class ExchangeReviewViewModel(savedState: SavedStateHandle) : CommonViewModel() 
         launchOnIo {
             exolixRepository.createExchange(request)
                 .onSuccess { transaction ->
+                    val estimatedFee = runCatching {
+                        walletManager.requireWalletInstance.estimateTxFee(transaction.amount.toMicroTari())
+                    }.onFailure { error ->
+                        logger.d("Failed to estimate exchange tx fee: ${error.message}")
+                    }.getOrNull()
+
                     _uiState.update {
                         it.copy(
                             creatingExchange = false,
                             transaction = transaction,
-                            fee = walletManager.requireWalletInstance.estimateTxFee(transaction.amount.toMicroTari()),
+                            fee = estimatedFee,
                         )
                     }
                 }
